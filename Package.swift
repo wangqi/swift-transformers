@@ -10,7 +10,9 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "swift-transformers",
-    platforms: [.iOS(.v16), .macOS(.v13)],
+    // upgraded iOS minimum to 17 and macOS to 14 to match swift-huggingface 0.8.0+ which requires iOS 17+
+    // wangqi modified 2026-03-15
+    platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "Hub", targets: ["Hub"]),
         .library(name: "Tokenizers", targets: ["Tokenizers"]),
