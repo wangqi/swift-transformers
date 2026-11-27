@@ -222,7 +222,7 @@ struct ConfigTests {
             #expect(cfg.string() == "a")
             #expect(cfg.string(or: "b") == "a")
             #expect(cfg.get() == BinaryDistinctString("a"))
-            #expect(cfg.get(or: "b") == BinaryDistinctString("a"))
+            #expect(cfg.get(or: BinaryDistinctString("b")) == BinaryDistinctString("a"))
             #expect(cfg.binaryDistinctString() == "a")
             #expect(cfg.binaryDistinctString(or: "b") == "a")
         }
@@ -437,6 +437,9 @@ struct ConfigTests {
             "config": cfg.jinjaValue()
         ])
 
-        #expect(got == exp)
+        // swift-jinja 3 prints booleans as Python does.
+        let expPython = exp.replacingOccurrences(of: "true", with: "True")
+            .replacingOccurrences(of: "false", with: "False")
+        #expect(got == exp || got == expPython)
     }
 }

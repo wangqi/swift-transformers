@@ -29,6 +29,99 @@ struct DecoderTests {
         )
     }
 
+    /// Regression coverage for #329: newer tokenizer.json files written by
+    /// transformers ≥ 5 (e.g. `T5Tokenizer.save_pretrained`) drop the legacy
+    /// `add_prefix_space` field and only set `prepend_scheme`. The decoder
+    /// must derive the strip-leading-space behavior from `prepend_scheme`.
+    @Test("Metaspace decoder honors prepend_scheme = always (T5 fine-tune)")
+    func metaspaceDecoderPrependSchemeAlways() {
+        let decoder = MetaspaceDecoder(
+            config: Config([
+                "prepend_scheme": "always",
+                "replacement": "▁",
+                "split": true,
+            ]))
+
+        let tokens = ["▁How", "▁are", "▁you", "?"]
+        let decoded = decoder.decode(tokens: tokens)
+
+        #expect(decoded == ["How", " are", " you", "?"])
+        #expect(decoded.joined() == "How are you?")
+    }
+
+    @Test("Metaspace decoder honors prepend_scheme = never")
+    func metaspaceDecoderPrependSchemeNever() {
+        let decoder = MetaspaceDecoder(
+            config: Config([
+                "prepend_scheme": "never",
+                "replacement": "▁",
+            ]))
+
+        // With "never", no leading space was prepended at encode time, so the
+        // decoder must leave the leading replacement alone.
+        let tokens = ["▁How", "▁are", "▁you", "?"]
+        let decoded = decoder.decode(tokens: tokens)
+
+        #expect(decoded == [" How", " are", " you", "?"])
+    }
+
+    @Test("Metaspace decoder honors prepend_scheme = first")
+    func metaspaceDecoderPrependSchemeFirst() {
+        let decoder = MetaspaceDecoder(
+            config: Config([
+                "prepend_scheme": "first",
+                "replacement": "▁",
+            ]))
+
+        let tokens = ["▁How", "▁are", "▁you", "?"]
+        let decoded = decoder.decode(tokens: tokens)
+
+        // "first" prepended a leading space to the first piece only, so the
+        // decoder strips it from the first token.
+        #expect(decoded == ["How", " are", " you", "?"])
+    }
+
+    @Test("Metaspace decoder prepend_scheme supersedes add_prefix_space")
+    func metaspaceDecoderPrependSchemeSupersedesAddPrefixSpace() {
+        // When both keys are present, `prepend_scheme` wins per tokenizers PR #1357.
+        let decoder = MetaspaceDecoder(
+            config: Config([
+                "prepend_scheme": "never",
+                "add_prefix_space": true,
+                "replacement": "▁",
+            ]))
+
+        let tokens = ["▁How", "▁are"]
+        let decoded = decoder.decode(tokens: tokens)
+
+        #expect(decoded == [" How", " are"])
+    }
+
+    /// When neither `prepend_scheme` nor `add_prefix_space` is in the config,
+    /// `MetaspacePreTokenizer` defaults to `.always` (prepend a space at encode
+    /// time). The decoder therefore has to strip the leading space from the
+    /// first token so encode/decode round-trip cleanly. Without the symmetric
+    /// default this asserted on `[" How", " are", " you", "?"]` instead.
+    @Test("Metaspace decoder default (neither key set) matches PreTokenizer")
+    func metaspaceDecoderDefaultMatchesPreTokenizer() {
+        let decoder = MetaspaceDecoder(
+            config: Config(["replacement": "▁"]))
+
+        let tokens = ["▁How", "▁are", "▁you", "?"]
+        let decoded = decoder.decode(tokens: tokens)
+
+        #expect(decoded == ["How", " are", " you", "?"])
+        #expect(decoded.joined() == "How are you?")
+    }
+
+    @Test("WordPiece decoder no-ops on empty input")
+    func wordPieceDecoderEmptyInput() {
+        let decoder = WordPieceDecoder(config: Config(["prefix": "##", "cleanup": true]))
+        #expect(decoder.decode(tokens: []) == [])
+        let decoderNoCleanup = WordPieceDecoder(config: Config(["prefix": "##", "cleanup": false]))
+        #expect(decoderNoCleanup.decode(tokens: []) == [])
+    }
+
     @Test("WordPiece decoder with prefix and cleanup")
     func wordPieceDecoder() {
         let config = Config(["prefix": "##", "cleanup": true])
@@ -51,4 +144,30 @@ struct DecoderTests {
             #expect(output.joined() == expected)
         }
     }
+
+    @Test("Metaspace decoder matches Rust on code points")
+    func metaspaceDecoderCodePoints() {
+        let always = MetaspaceDecoder(config: Config(["replacement": "▁", "prepend_scheme": "always"]))
+        #expect(always.decode(tokens: ["▁\u{0301}x"]) == ["\u{0301}x"])
+        #expect(always.decode(tokens: ["▁a", "▁\u{0301}b"]).joined() == "a \u{0301}b")
+        #expect(always.decode(tokens: ["x▁\u{0301}"]) == ["x\u{0301}"])
+        #expect(always.decode(tokens: ["▁hello▁world"]) == ["helloworld"])
+
+        let never = MetaspaceDecoder(config: Config(["replacement": "▁", "prepend_scheme": "never"]))
+        #expect(never.decode(tokens: ["▁\u{0301}x"]) == [" \u{0301}x"])
+    }
+
+    @Test("Metaspace decoder treats markers as exact literals")
+    func metaspaceDecoderLiteralMarkers() {
+        let exact = MetaspaceDecoder(config: Config(["replacement": ";", "prepend_scheme": "never"]))
+        #expect(exact.decode(tokens: ["a;b\u{037E}c"]) == ["a b\u{037E}c"])
+
+        let multiScalar = MetaspaceDecoder(config: Config(["replacement": ".*", "prepend_scheme": "always"]))
+        #expect(multiScalar.decode(tokens: [".*a.*b", ".*c"]) == ["ab", " c"])
+
+        let empty = MetaspaceDecoder(config: Config(["replacement": "", "prepend_scheme": "never"]))
+        #expect(empty.decode(tokens: ["abc", ""]) == ["abc", ""])
+        #expect(empty.decode(tokens: []).isEmpty)
+    }
+
 }
